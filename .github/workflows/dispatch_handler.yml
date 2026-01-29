@@ -1,0 +1,71 @@
+name: Repository Dispatch Handler
+
+on:
+  repository_dispatch:
+    types: [greeting, approve_pr]
+
+jobs:
+  echo-message:
+    runs-on: ubuntu-latest
+    if: github.event.action == 'greeting'
+    steps:
+      - name: Echo greeting message
+        run: |
+          echo "🎉 Hello! A repository dispatch event was triggered!"
+          echo "Event type: ${{ github.event.action }}"
+          echo "Triggered by: ${{ github.actor }}"
+          echo "Repository: ${{ github.repository }}"
+          if [ -n "${{ github.event.client_payload.name }}" ]; then
+            echo "👋 Welcome, ${{ github.event.client_payload.name }}!"
+          fi
+
+  approve-pr-check:
+    runs-on: ubuntu-latest
+    if: github.event.action == 'approve_pr'
+    permissions:
+      checks: write
+    steps:
+      - name: Validate payload
+        run: |
+          if [ -z "${{ github.event.client_payload.sha }}" ]; then
+            echo "Error: 'sha' is required in client_payload"
+            exit 1
+          fi
+          echo "Approving check for SHA: ${{ github.event.client_payload.sha }}"
+
+      - name: Update check to success
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const sha = '${{ github.event.client_payload.sha }}';
+            
+            // Find the pending check run for this SHA
+            const checks = await github.rest.checks.listForRef({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              ref: sha,
+              check_name: 'Dispatch Approval'
+            });
+            
+            if (checks.data.check_runs.length === 0) {
+              core.setFailed(`No pending check found for SHA: ${sha}`);
+              return;
+            }
+            
+            const checkRun = checks.data.check_runs[0];
+            console.log(`Found check run: ${checkRun.id}`);
+            
+            // Update the check to success
+            await github.rest.checks.update({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              check_run_id: checkRun.id,
+              status: 'completed',
+              conclusion: 'success',
+              output: {
+                title: 'Dispatch approval received',
+                summary: '✅ This PR has been approved via repository_dispatch event.'
+              }
+            });
+            
+            console.log('Check updated to success!');
